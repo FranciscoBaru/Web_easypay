@@ -1,0 +1,9 @@
+# Bloquear acceso web directo a todos los archivos en includes/
+# Los archivos solo pueden ser incluidos via require/include desde PHP.
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order deny,allow
+    Deny from all
+</IfModule>
