@@ -30,18 +30,200 @@ function obtenerEstacionPorId(int $site_id): ?array {
 }
 
 function sincronizarSiteConCarteles(int $site_num, string $nombre, string $email, string $telefono, string $password_hash): bool {
-    global $conn;
-    $sql  = "INSERT INTO sites (site, nombre, email, telefono, password, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, NOW(), NOW())
-             ON DUPLICATE KEY UPDATE
-             nombre = VALUES(nombre), email = VALUES(email),
-             telefono = VALUES(telefono), password = VALUES(password), updated_at = NOW()";
+    global $conn, $defaults;
+
+    // Preferir UPDATE: evita INSERT fallido por columnas NOT NULL (ej. MAC).
+    // IMPORTANTE: no usar solo ON DUPLICATE KEY si `site` no es UNIQUE.
+    $stmt_upd = $conn->prepare(
+        "UPDATE sites
+         SET nombre = ?, email = ?, telefono = ?, password = ?, updated_at = NOW()
+         WHERE site = ?"
+    );
+    if ($stmt_upd) {
+        try {
+            $stmt_upd->bind_param('ssssi', $nombre, $email, $telefono, $password_hash, $site_num);
+            $stmt_upd->execute();
+            $afectadas = $stmt_upd->affected_rows;
+            $stmt_upd->close();
+            if ($afectadas > 0) {
+                return true;
+            }
+        } catch (Throwable $e) {
+            if (isset($stmt_upd) && $stmt_upd instanceof mysqli_stmt) {
+                @$stmt_upd->close();
+            }
+            $stmt_upd2 = $conn->prepare(
+                "UPDATE sites SET nombre = ?, email = ?, telefono = ?, password = ? WHERE site = ?"
+            );
+            if (!$stmt_upd2) {
+                error_log('EasyPay sync CARTELES UPDATE error: ' . $e->getMessage());
+                return false;
+            }
+            try {
+                $stmt_upd2->bind_param('ssssi', $nombre, $email, $telefono, $password_hash, $site_num);
+                $stmt_upd2->execute();
+                $afectadas = $stmt_upd2->affected_rows;
+                $stmt_upd2->close();
+                if ($afectadas > 0) {
+                    return true;
+                }
+            } catch (Throwable $e2) {
+                error_log('EasyPay sync CARTELES UPDATE fallback error: ' . $e2->getMessage());
+                @$stmt_upd2->close();
+                return false;
+            }
+        }
+    }
+
+    // Si no cambio filas, chequear si ya existe (valores identicos).
+    $stmt_chk = $conn->prepare("SELECT site FROM sites WHERE site = ? LIMIT 1");
+    if ($stmt_chk) {
+        $stmt_chk->bind_param('i', $site_num);
+        $stmt_chk->execute();
+        $existe = (bool)$stmt_chk->get_result()->fetch_assoc();
+        $stmt_chk->close();
+        if ($existe) {
+            return true;
+        }
+    }
+
+    // INSERT inicial: completar columnas NOT NULL sin DEFAULT (MAC, Fecha, etc.).
+    $columns = ['site', 'nombre', 'email', 'telefono', 'password'];
+    $base_cols = $columns;
+    $values = [$site_num, $nombre, $email, $telefono, $password_hash];
+    $defaults_local = is_array($defaults ?? null) ? $defaults : [];
+
+    foreach ($defaults_local as $field => $default_expr) {
+        if (!in_array($field, $columns, true)) {
+            $columns[] = $field;
+        }
+    }
+
+    $placeholders = [];
+    $params = [];
+    $types = '';
+    foreach ($columns as $col) {
+        if (isset($defaults_local[$col]) && !in_array($col, $base_cols, true)) {
+            $placeholders[] = $defaults_local[$col];
+        } else {
+            $placeholders[] = '?';
+            $idx = array_search($col, $base_cols, true);
+            if ($idx !== false) {
+                $params[] = $values[$idx];
+                $types .= is_int($values[$idx]) ? 'i' : 's';
+            }
+        }
+    }
+
+    $sql = "INSERT INTO sites (" . implode(',', $columns) . ")
+            VALUES (" . implode(',', $placeholders) . ")";
     $stmt = $conn->prepare($sql);
-    if (!$stmt) return false;
-    $stmt->bind_param("issss", $site_num, $nombre, $email, $telefono, $password_hash);
-    $result = $stmt->execute();
+    if (!$stmt) {
+        error_log('EasyPay sync CARTELES prepare error: ' . $conn->error);
+        return false;
+    }
+    if (!empty($params)) {
+        $stmt->bind_param($types, ...$params);
+    }
+    try {
+        $result = $stmt->execute();
+    } catch (Throwable $e) {
+        error_log('EasyPay sync CARTELES INSERT error: ' . $e->getMessage());
+        $stmt->close();
+        return false;
+    }
     $stmt->close();
     return $result;
+}
+
+
+/**
+ * Actualiza la clave de acceso de una estación en MercadoPago y sincroniza CARTELES.
+ */
+function actualizarPasswordEstacion(int $site_id, string $password_plain): array {
+    global $conn_mp, $MP_SITE;
+
+    if ($site_id <= 0) {
+        return ['ok' => false, 'error' => 'Estación inválida'];
+    }
+    if (strlen($password_plain) < 6) {
+        return ['ok' => false, 'error' => 'La clave debe tener al menos 6 caracteres'];
+    }
+    if (empty($MP_SITE['password']) || empty($MP_SITE['site'])) {
+        return ['ok' => false, 'error' => 'Configuración de password no disponible'];
+    }
+
+    $estacion = obtenerEstacionPorId($site_id);
+    if (!$estacion) {
+        return ['ok' => false, 'error' => 'Estación no encontrada'];
+    }
+
+    $hash = password_hash($password_plain, PASSWORD_DEFAULT);
+    $sql = "UPDATE sites SET {$MP_SITE['password']} = ? WHERE {$MP_SITE['site']} = ?";
+    $stmt = $conn_mp->prepare($sql);
+    if (!$stmt) {
+        return ['ok' => false, 'error' => 'No se pudo preparar la actualización'];
+    }
+    $stmt->bind_param('si', $hash, $site_id);
+    $ok = $stmt->execute();
+    $stmt->close();
+    if (!$ok) {
+        return ['ok' => false, 'error' => 'No se pudo guardar la nueva clave'];
+    }
+
+    $email = (string)($estacion['email'] ?? '');
+    $telefono = (string)($estacion['telefono'] ?? '');
+    $nombre = (string)($estacion['nombre'] ?? $site_id);
+    $sync_ok = sincronizarSiteConCarteles($site_id, $nombre, $email, $telefono, $hash);
+
+    return [
+        'ok' => true,
+        'site' => $site_id,
+        'nombre' => $nombre,
+        'email' => $email,
+        'hash' => $hash,
+        'sync_ok' => $sync_ok,
+    ];
+}
+
+/**
+ * Envía enlace de blanqueo/recuperación a la casilla registrada de la estación.
+ * Sincroniza email en CARTELES antes del envío para que el token sea válido.
+ */
+function enviarBlanqueoPasswordEstacion(int $site_id): array {
+    global $conn_mp, $MP_SITE;
+
+    $estacion = obtenerEstacionPorId($site_id);
+    if (!$estacion) {
+        return ['ok' => false, 'error' => 'Estación no encontrada'];
+    }
+
+    $email = trim((string)($estacion['email'] ?? ''));
+    if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        return ['ok' => false, 'error' => 'La estación no tiene una casilla de correo válida registrada'];
+    }
+
+    $password_hash = '';
+    if (!empty($MP_SITE['password'])) {
+        $stmt = $conn_mp->prepare("SELECT {$MP_SITE['password']} AS password FROM sites WHERE {$MP_SITE['site']} = ? LIMIT 1");
+        if ($stmt) {
+            $stmt->bind_param('i', $site_id);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            $password_hash = (string)($row['password'] ?? '');
+        }
+    }
+
+    $nombre = (string)($estacion['nombre'] ?? $site_id);
+    $telefono = (string)($estacion['telefono'] ?? '');
+    sincronizarSiteConCarteles($site_id, $nombre, $email, $telefono, $password_hash);
+
+    if (!enviarEmailRecuperacionEstacion($email, $site_id)) {
+        return ['ok' => false, 'error' => 'No se pudo enviar el correo de blanqueo'];
+    }
+
+    return ['ok' => true, 'email' => $email, 'site' => $site_id, 'nombre' => $nombre];
 }
 
 // ==================== DISPOSITIVOS ====================

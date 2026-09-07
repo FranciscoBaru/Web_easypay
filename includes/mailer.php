@@ -157,3 +157,34 @@ function enviarEmailRecuperacionEstacion(string $email, int $site): bool {
         return false;
     }
 }
+
+// ==================== EMAIL: CLAVE ASIGNADA POR SOPORTE ====================
+function enviarEmailClaveAsignadaEstacion(string $email, int $site, string $password_plain, string $nombre = ''): bool {
+    try {
+        $mail = _crearMailer();
+        $mail->addAddress($email);
+        $login = _getBaseUrl() . '/login.php';
+        $nombreMostrar = $nombre !== '' ? $nombre : (string)$site;
+        $mail->isHTML(true);
+        $mail->Subject = "Nueva clave de acceso estación {$site} — " . APP_NAME;
+        $mail->Body = "
+            <div style='font-family:Arial,sans-serif;max-width:520px;margin:auto;'>
+                <h2 style='color:#ffc107;'>Nueva clave de acceso</h2>
+                <p>Soporte asignó una nueva clave para la estación <strong>" . htmlspecialchars($nombreMostrar) . "</strong> (N° {$site}).</p>
+                <p><strong>Usuario / N° de estación:</strong> {$site}<br>
+                   <strong>Clave temporal:</strong> " . htmlspecialchars($password_plain) . "</p>
+                <p>Ingrese desde: <a href='{$login}'>{$login}</a></p>
+                <p style='color:#999;font-size:0.85em;'>Por seguridad, cambie la clave luego del primer ingreso.</p>
+            </div>";
+        $mail->AltBody = "Nueva clave para la estación {$site} ({$nombreMostrar}).\n"
+            . "N° estación: {$site}\n"
+            . "Clave temporal: {$password_plain}\n"
+            . "Ingreso: {$login}\n"
+            . "Cambie la clave luego del primer ingreso.";
+        $mail->send();
+        return true;
+    } catch (Exception $e) {
+        error_log("EasyPay Mailer ERROR [clave asignada estacion]: " . ($mail->ErrorInfo ?? $e->getMessage()));
+        return false;
+    }
+}

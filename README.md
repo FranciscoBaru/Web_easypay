@@ -39,11 +39,14 @@ Este proyecto no usa framework PHP ni build frontend. Es una aplicacion PHP proc
 - `logout.php`: cierre de sesion.
 - `dashboard_user.php`: panel general de usuario.
 - `dashboard_site.php`: panel de estacion.
-- `dashboard_user_sop.php`: panel de administracion/soporte.
+- `dashboard_sop.php`: panel de soporte — gestion de dispositivos.
+- `dashboard_user_sop.php`: panel de soporte — gestion de estaciones y claves de acceso.
 - `dashboard_user_tech.php`: panel tecnico.
 - `service_ap_dashboard.php`: configuracion AP de servicio.
 - `api_sop.php`: API JSON para operaciones del panel SOP.
 - `api_ip_service.php`: API JSON para IP Service y DataRep.
+- `forgot_password.php` / `reset_password.php`: recuperacion de clave de estacion.
+- `forgot_password_user.php` / `reset_password_user.php`: recuperacion de clave de usuario.
 
 ## Estructura De Carpetas
 
@@ -100,6 +103,24 @@ Los roles principales se validan desde helpers de autenticacion y sesiones:
 - Estacion: sesion basada en `site_id`.
 
 Antes de crear una pantalla nueva, revisar `includes/auth.php` y reutilizar `esUsuario()`, `esEstacion()`, `estaLogueado()`, `redirigir()` y los helpers de permisos existentes.
+
+## Panel SOP — Estaciones Y Claves
+
+Roles `4`, `5` y `9` pueden acceder a `dashboard_user_sop.php` (enlace **Estaciones** en el menu y desde `dashboard_sop.php`).
+
+Al seleccionar una estacion el panel permite:
+
+1. **Editar datos**: nombre, casilla/email y telefono.
+2. **Blanqueo por email**: envia enlace de recuperacion a la casilla registrada (`enviarBlanqueoPasswordEstacion` + `password_resets_sites`).
+3. **Asignar clave como soporte**: define una clave temporal (min. 6 caracteres) y opcionalmente la notifica por mail (`enviarEmailClaveAsignadaEstacion`).
+
+La clave se guarda en MercadoPago (`$conn_mp`) y se sincroniza a CARTELES con `sincronizarSiteConCarteles()` / `actualizarPasswordEstacion()`.
+
+Notas importantes:
+
+- Si la estacion no tiene email valido, blanqueo y notificacion quedan deshabilitados.
+- La sync a CARTELES usa `UPDATE` por `site` y, solo si no existe la fila, un `INSERT` con defaults (`MAC`, etc.) para evitar errores por columnas `NOT NULL`.
+- El login de estacion valida la clave principalmente contra MercadoPago.
 
 ## Convenciones De Desarrollo
 

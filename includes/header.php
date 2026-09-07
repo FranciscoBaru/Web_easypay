@@ -40,7 +40,12 @@
                             <?php elseif (in_array((int)$_SESSION['user_rol'], [4,5,9])): ?>
                                 <li class="nav-item">
                                     <a class="nav-link" href="dashboard_sop.php">
-                                        <i class="bi bi-hdd-stack"></i> Panel Soporte
+                                        <i class="bi bi-hdd-stack"></i> Dispositivos
+                                    </a>
+                                </li>
+                                <li class="nav-item">
+                                    <a class="nav-link" href="dashboard_user_sop.php">
+                                        <i class="bi bi-building-gear"></i> Estaciones
                                     </a>
                                 </li>
                             <?php endif; ?>

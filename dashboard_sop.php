@@ -192,6 +192,9 @@ include 'header.php';
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2><i class="bi bi-hdd-stack"></i> Panel de Administración - Dispositivos</h2>
         <div>
+            <a href="dashboard_user_sop.php" class="btn btn-outline-info me-2">
+                <i class="bi bi-building-gear"></i> Estaciones / Claves
+            </a>
             <a href="reporte_transacciones_admin.php<?php echo $filter_site > 0 ? '?site_sel='.$filter_site : ''; ?>"
                class="btn btn-outline-warning me-2">
                 <i class="bi bi-file-text"></i> Reporte de Transacciones
